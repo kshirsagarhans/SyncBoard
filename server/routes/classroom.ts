@@ -5,8 +5,38 @@ import { RedisClusterManager } from '../networking/redis-cluster-manager';
 
 const router = Router();
 
-// Initialize managers
-const redisManager = new RedisClusterManager();
+// Initialize managers with safe fallbacks for local dev
+const shouldDisableNetworking =
+  process.env.DISABLE_DB === 'true' ||
+  process.env.DISABLE_NETWORKING === 'true';
+
+const createDummyRedisManager = () => {
+  const kv = new Map<string, string>();
+  return {
+    set: async (key: string, value: string) => { kv.set(key, value); },
+    get: async (key: string) => kv.get(key) ?? null,
+    del: async (key: string) => { const existed = kv.delete(key); return existed ? 1 : 0; },
+    publish: async (_channel: string, _message: string) => 0,
+    subscribe: async (_channel: string, _cb: (msg: string) => void) => {},
+    hset: async (_key: string, _field: string, _value: string) => 1,
+    hget: async (_key: string, _field: string) => undefined,
+    hgetall: async (_key: string) => ({} as Record<string, string>),
+    zadd: async (_key: string, _score: number, _member: string) => 1,
+    zrange: async (_key: string, _start: number, _stop: number) => [] as string[],
+    zrem: async (_key: string, _member: string) => 0,
+    getClusterMetrics: () => ({ totalNodes: 0, activeNodes: 0, masterNodes: 0, averageLatency: 0, totalConnections: 0, memoryUsage: 0 }),
+    getActiveNodes: () => [],
+    updateUserPresence: async (_userId: number, _classroomId: number, _presence: any) => {},
+    syncCodeChange: async (_projectId: string, _change: any) => {},
+    getCodeChanges: async (_projectId: string, _since?: number) => [] as any[],
+    shutdown: async () => {},
+  } as unknown as RedisClusterManager;
+};
+
+const redisManager: RedisClusterManager = shouldDisableNetworking
+  ? (createDummyRedisManager() as unknown as RedisClusterManager)
+  : new RedisClusterManager();
+
 const classroomManager = new ClassroomManager(redisManager);
 const collaborationEngine = new CollaborationEngine(redisManager);
 

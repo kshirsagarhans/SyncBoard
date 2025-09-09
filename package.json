@@ -4,7 +4,7 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "dev": "tsx server/index.ts",
+    "dev": "DISABLE_NETWORKING=true USE_MEMORY_SESSION=true tsx server/index.ts",
     "build": "vite build && esbuild server/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist",
     "start": "NODE_ENV=production node dist/index.js",
     "check": "tsc",
@@ -68,6 +68,8 @@
     "input-otp": "^1.2.4",
     "lucide-react": "^0.453.0",
     "memorystore": "^1.6.7",
+    "redis": "^4.7.0",
+    "nanoid": "^5.0.7",
     "passport": "^0.7.0",
     "passport-local": "^1.0.0",
     "postgres": "^3.4.5",
