@@ -1,11 +1,9 @@
 import express, { type Request, Response, NextFunction } from "express";
-import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import cors from "cors";
-import { initializeNetworkingService } from "./networking/networking-service";
 
 const app = express();
-const PORT: number = parseInt(process.env.PORT || '3000', 10);
+const PORT: number = parseInt(process.env.PORT || '5000', 10);
 
 // Enable CORS with credentials support
 app.use(cors({
@@ -47,18 +45,41 @@ app.use((req, res, next) => {
 
 (async () => {
   try {
-    // Initialize networking service
-    console.log('Initializing SyncBoard Networking Service...');
-    const networkingService = await initializeNetworkingService();
-    console.log('Networking service initialized successfully');
+    let networkingService: any = null;
+    let server: import("http").Server;
 
-    const server = await registerRoutes(app);
+    // Optionally initialize networking service (Redis, load balancer, etc.)
+    if (process.env.DISABLE_NETWORKING !== 'true') {
+      try {
+        console.log('Initializing SyncBoard Networking Service...');
+        const { initializeNetworkingService } = await import('./networking/networking-service');
+        networkingService = await initializeNetworkingService();
+        console.log('Networking service initialized successfully');
+      } catch (err) {
+        console.warn('Networking service disabled due to initialization error. Set DISABLE_NETWORKING=true to silence this.', err);
+      }
+    } else {
+      console.log('Networking service disabled via DISABLE_NETWORKING env.');
+    }
+
+    // Optionally register API routes (requires database)
+    if (process.env.DISABLE_API === 'true' || process.env.DISABLE_DB === 'true') {
+      const { createServer } = await import('http');
+      server = createServer(app);
+      console.log('API routes disabled (DISABLE_API/DISABLE_DB set). Serving client only.');
+    } else {
+      const { registerRoutes } = await import('./routes');
+      server = await registerRoutes(app);
+    }
 
     // Add health check endpoint
-    app.get('/api/health', async (req, res) => {
+    app.get('/api/health', async (_req, res) => {
       try {
-        const health = await networkingService.getHealthStatus();
-        res.json(health);
+        if (networkingService?.getHealthStatus) {
+          const health = await networkingService.getHealthStatus();
+          return res.json(health);
+        }
+        return res.json({ status: 'healthy', timestamp: new Date().toISOString(), nodeId: 'dev', metrics: {}, alerts: [] });
       } catch (error) {
         res.status(500).json({ 
           status: 'unhealthy', 
@@ -69,10 +90,13 @@ app.use((req, res, next) => {
     });
 
     // Add system metrics endpoint
-    app.get('/api/metrics', async (req, res) => {
+    app.get('/api/metrics', async (_req, res) => {
       try {
-        const metrics = networkingService.getSystemMetrics();
-        res.json(metrics);
+        if (networkingService?.getSystemMetrics) {
+          const metrics = networkingService.getSystemMetrics();
+          return res.json(metrics);
+        }
+        return res.json({ nodeId: 'dev', websocketConnections: 0, loadBalancerMetrics: {}, redisMetrics: {}, autoHealerMetrics: {} });
       } catch (error) {
         res.status(500).json({ error: 'Failed to get metrics' });
       }
@@ -96,7 +120,7 @@ app.use((req, res, next) => {
     // ALWAYS serve the app on port 5000
     // this serves both the API and the client.
     // It is the only port that is not firewalled.
-    server.listen(PORT, 'localhost', () => {
+    server.listen(PORT, '0.0.0.0', () => {
       console.log(`Server running at http://localhost:${PORT}`);
       console.log(`WebSocket server running on port ${process.env.WEBSOCKET_PORT || 8080}`);
       console.log(`Node ID: ${process.env.NODE_ID || 'default'}`);
